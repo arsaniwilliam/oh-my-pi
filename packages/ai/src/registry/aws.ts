@@ -1,6 +1,11 @@
 import * as fs from "node:fs";
 import { $env, $flag } from "@oh-my-pi/pi-utils";
-import { awsSharedFilePaths, hasConfiguredAwsProfile } from "../utils/aws-profile";
+import {
+	awsSharedFilePaths,
+	hasConfiguredAwsProfile,
+	resolveAwsProfile,
+	shouldLoadAwsSharedConfig,
+} from "../utils/aws-profile";
 import { AUTHENTICATED_SENTINEL } from "./types";
 
 export interface AwsBedrockProviderOptions extends Readonly<Record<string, unknown>> {
@@ -69,8 +74,8 @@ function awsFileStamp(filePath: string): string {
 function hasCachedAwsProfile(): boolean {
 	const { credentialsPath, configPath } = awsSharedFilePaths();
 	const key = [
-		$env.AWS_PROFILE,
-		$env.AWS_SDK_LOAD_CONFIG,
+		resolveAwsProfile(),
+		shouldLoadAwsSharedConfig(),
 		// `credential_source` profiles resolve against these.
 		!!($env.AWS_ACCESS_KEY_ID && $env.AWS_SECRET_ACCESS_KEY),
 		!!($env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI || $env.AWS_CONTAINER_CREDENTIALS_FULL_URI),

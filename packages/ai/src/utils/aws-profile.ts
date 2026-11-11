@@ -40,9 +40,20 @@ function readAwsIniSync(filePath: string): AwsIniFile | undefined {
 	}
 }
 
+let defaultProfile: string | undefined;
+
+/**
+ * Set the process-level shared-config profile used when a call names none.
+ * Takes precedence over `AWS_PROFILE` without touching the environment, so it
+ * never leaks into child processes. Empty/whitespace clears it.
+ */
+export function setAwsDefaultProfile(profile: string | undefined): void {
+	defaultProfile = profile?.trim() || undefined;
+}
+
 /** Resolve the selected shared-credentials profile. */
 export function resolveAwsProfile(profile?: string): string {
-	return profile || $env.AWS_PROFILE || "default";
+	return profile || defaultProfile || $env.AWS_PROFILE || "default";
 }
 
 /**
@@ -51,7 +62,7 @@ export function resolveAwsProfile(profile?: string): string {
  * the AWS SDK's `AWS_SDK_LOAD_CONFIG` opt-in.
  */
 export function shouldLoadAwsSharedConfig(profile?: string): boolean {
-	if (profile || $env.AWS_PROFILE) return true;
+	if (profile || defaultProfile || $env.AWS_PROFILE) return true;
 	const value = $env.AWS_SDK_LOAD_CONFIG?.toLowerCase();
 	return value === "1" || value === "true";
 }
