@@ -15,6 +15,7 @@
 
 - Changed the default `steeringTarget` setting to `aside`, so messages sent while the agent works are answered right away in a side conversation and only actionable requests steer the active run.
 - Long responses with many encrypted reasoning blocks use less CPU when secret redaction is active ([#23813](https://github.com/can1357/oh-my-pi/pull/23813) by [@DragonFSKY](https://github.com/DragonFSKY)).
+- `/review` of a GitHub PR now lets reviewers read local files (and so use LSP and codegraph) when the checkout is at the PR head with no uncommitted changes to tracked files; otherwise they still read only the PR diff
 
 ### Fixed
 
