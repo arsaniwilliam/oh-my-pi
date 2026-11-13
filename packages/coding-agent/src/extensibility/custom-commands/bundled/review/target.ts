@@ -7,7 +7,7 @@ export type LocalReviewKind = "base-branch" | "uncommitted" | "commit";
 
 /** One frozen diff: the annotation view and the reviewer prompt both read this snapshot. */
 export interface ResolvedReviewTarget {
-	/** `patch` is a caller-supplied diff (annotations API); `pr` (a PR/MR) never maps to the local checkout. */
+	/** `patch` is a caller-supplied diff (annotations API); `pr` (a PR/MR) maps to the local checkout only when it is clean at the PR head (`contextInstruction` set). */
 	kind: LocalReviewKind | "pr" | "patch";
 	mode: string;
 	rawDiff: string;
@@ -71,6 +71,16 @@ export function getReviewTargetIssue(target: ResolvedReviewTarget): string | und
 export function reviewRepository(reviewCwd: string, sessionCwd: string): string | undefined {
 	if (path.resolve(reviewCwd) === path.resolve(sessionCwd)) return undefined;
 	return vcs.repo(reviewCwd)?.root() ?? reviewCwd;
+}
+
+/** A PR target whose checkout may be read locally names that checkout when it is not the session cwd. */
+export function withPrCheckoutRepository(
+	target: ResolvedReviewTarget,
+	reviewCwd: string,
+	sessionCwd: string,
+): ResolvedReviewTarget {
+	if (target.kind !== "pr" || !target.contextInstruction) return target;
+	return { ...target, repository: reviewRepository(reviewCwd, sessionCwd) };
 }
 
 /** Read staged + unstaged (or jj working-copy) changes; throws when no repository is available. */
