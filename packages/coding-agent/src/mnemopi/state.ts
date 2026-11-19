@@ -1529,7 +1529,8 @@ function flattenAgentMessages(messages: AgentMessage[]): Array<{ role: "user" | 
 	const out: Array<{ role: "user" | "assistant"; content: string }> = [];
 	for (const message of messages) {
 		if (!("role" in message) || (message.role !== "user" && message.role !== "assistant")) continue;
-		const content = message.role === "user" ? userText(message.content) : assistantText(message.content);
+		const content =
+			message.role === "user" ? (message.typedText ?? userText(message.content)) : assistantText(message.content);
 		if (content.trim()) out.push({ role: message.role, content });
 	}
 	return out;
