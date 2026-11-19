@@ -84,6 +84,8 @@ const serveMnemopiState: RpcServe<MnemopiSessionState, MnemopiSessionStateProtoc
 	collectScopedRecallResults: (state, query) => state.collectScopedRecallResults(query),
 	formatScopedRecallContext: (state, results, format) => state.formatScopedRecallContext(results, format),
 	rememberScoped: (state, memory, options, target) => state.rememberScoped(memory, options, target),
+	extractFactsScoped: (state, text) => state.extractFactsScoped(text),
+	saveFactsScoped: (state, facts, metadata) => state.saveFactsScoped(facts, metadata),
 	getScopedStats: state => state.getScopedStats(),
 	consolidate: (state, options) => state.consolidate(options),
 };

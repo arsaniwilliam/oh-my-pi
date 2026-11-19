@@ -1537,6 +1537,9 @@ describe("ExtensionRunner", () => {
 						status: async () => ({ backend: "mnemopi", active: true, writable: true, searchable: true }),
 						search: async query => ({ backend: "mnemopi", query, count: 0, items: [] }),
 						save: async () => ({ backend: "mnemopi", stored: 1 }),
+						extractFacts: async () => ({ backend: "mnemopi", facts: [] }),
+						saveFacts: async () => ({ backend: "mnemopi", applied: [] }),
+						invalidate: async () => ({ backend: "mnemopi", invalidated: false }),
 					}),
 				},
 			);

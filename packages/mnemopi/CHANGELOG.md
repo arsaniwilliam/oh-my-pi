@@ -44,6 +44,14 @@
 ### Fixed
 
 - Improved diagnostics when a configured embedding provider fails, making provider errors visible in logs while preserving the existing fallback behavior.
+### Added
+
+- Added fact reconciliation (`findFactCandidates`, `reconcileFacts`, `applyReconciledFacts`) so a restated fact refreshes the stored one and a corrected fact supersedes it, and `Mnemopi.extractFacts` to extract fact lines without storing them.
+- Added the `factLimit` option (default 2000) capping active fact rows per session.
+
+### Changed
+
+- Changed fact rows to be exempt from the working-memory TTL, count cap and sleep consolidation, so extracted facts no longer expire.
 
 ## [18.22.1] - 2026-11-17
 
