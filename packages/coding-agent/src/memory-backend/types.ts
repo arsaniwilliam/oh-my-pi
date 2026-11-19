@@ -38,6 +38,13 @@ export interface MemoryBackendSearchOptions {
 	limit?: number;
 	/** Best-effort abort signal. Backends may only observe it before/after an underlying recall call. */
 	signal?: AbortSignal;
+	/** Drop these ids before ranking and relevance judging. */
+	excludeIds?: readonly string[];
+	/**
+	 * Filter results through the session's relevance judge (the `judge` model role), as automatic recall does.
+	 * Applied after `excludeIds` and before `limit`; see {@link MemoryBackendSearchResult.relevance}.
+	 */
+	relevant?: boolean;
 }
 
 export interface MemoryBackendSearchItem {
@@ -54,6 +61,12 @@ export interface MemoryBackendSearchResult {
 	count: number;
 	items: MemoryBackendSearchItem[];
 	message?: string;
+	/**
+	 * Set when {@link MemoryBackendSearchOptions.relevant} was requested. `applied`: the judge filtered `items`.
+	 * `unavailable`: no judge is configured (or relevance filtering is off), so `items` are unfiltered.
+	 * `failed`: the judge errored or timed out; `items` is empty.
+	 */
+	relevance?: "applied" | "unavailable" | "failed";
 }
 
 export interface MemoryBackendSaveInput {
@@ -71,6 +84,52 @@ export interface MemoryBackendSaveResult {
 	message?: string;
 }
 
+export interface MemoryFactExtractionOptions {
+	signal?: AbortSignal;
+}
+
+export interface MemoryFactExtractionResult {
+	backend: MemoryBackendId;
+	/** Durable facts found in the text; empty when nothing qualifies or the backend cannot extract. */
+	facts: string[];
+	message?: string;
+}
+
+export interface MemoryFactSaveOptions {
+	/** Stored on every inserted fact row, next to the session id, cwd and operation the host adds. */
+	metadata?: Record<string, unknown>;
+	signal?: AbortSignal;
+}
+
+export type MemoryFactVerdict = "new" | "same" | "updates";
+
+export interface MemoryFactSaveEntry {
+	fact: string;
+	/** `new` inserted a row, `same` refreshed the stored row, `updates` inserted a row superseding `replacedId`. */
+	verdict: MemoryFactVerdict;
+	/** The inserted row, or the refreshed one for `same`. */
+	id: string;
+	/** The stored fact an `updates` fact superseded. */
+	replacedId?: string;
+}
+
+export interface MemoryFactSaveResult {
+	backend: MemoryBackendId;
+	applied: MemoryFactSaveEntry[];
+	message?: string;
+}
+
+export interface MemoryInvalidateOptions {
+	/** The memory that replaces the invalidated one. */
+	replacementId?: string;
+}
+
+export interface MemoryInvalidateResult {
+	backend: MemoryBackendId;
+	invalidated: boolean;
+	message?: string;
+}
+
 export interface MemoryBackendOperationContext {
 	agentDir: string;
 	cwd: string;
@@ -81,6 +140,18 @@ export interface MemoryRuntimeContext {
 	status(): Promise<MemoryBackendStatus>;
 	search(query: string, options?: MemoryBackendSearchOptions): Promise<MemoryBackendSearchResult>;
 	save(input: string | MemoryBackendSaveInput): Promise<MemoryBackendSaveResult>;
+	/**
+	 * Extract durable facts from user-authored text with the host's memory model, extraction prompt and
+	 * pasted-text filter. Stores nothing; `facts` is empty when nothing qualifies.
+	 */
+	extractFacts(text: string, options?: MemoryFactExtractionOptions): Promise<MemoryFactExtractionResult>;
+	/**
+	 * Store facts as durable fact rows (no re-extraction), reconciled against similar stored facts:
+	 * `new` inserts, `same` refreshes the stored row, `updates` supersedes the old row so search skips it.
+	 */
+	saveFacts(facts: readonly string[], options?: MemoryFactSaveOptions): Promise<MemoryFactSaveResult>;
+	/** Soft-invalidate a memory so search skips it, optionally pointing at its replacement. */
+	invalidate(id: string, options?: MemoryInvalidateOptions): Promise<MemoryInvalidateResult>;
 }
 
 export interface MemoryBackendStartOptions {
@@ -155,6 +226,27 @@ export interface MemoryBackend {
 
 	/** Explicit user-facing save operation. */
 	save?(context: MemoryBackendOperationContext, input: MemoryBackendSaveInput): Promise<MemoryBackendSaveResult>;
+
+	/** Extract durable facts from user-authored text without storing them. */
+	extractFacts?(
+		context: MemoryBackendOperationContext,
+		text: string,
+		options?: MemoryFactExtractionOptions,
+	): Promise<MemoryFactExtractionResult>;
+
+	/** Store facts as durable fact rows, reconciled against similar stored facts. */
+	saveFacts?(
+		context: MemoryBackendOperationContext,
+		facts: readonly string[],
+		options?: MemoryFactSaveOptions,
+	): Promise<MemoryFactSaveResult>;
+
+	/** Soft-invalidate a memory by id. */
+	invalidate?(
+		context: MemoryBackendOperationContext,
+		id: string,
+		options?: MemoryInvalidateOptions,
+	): Promise<MemoryInvalidateResult>;
 
 	/** Render backend-specific memory statistics as markdown (`/memory stats`). */
 	stats?(agentDir: string, cwd: string, session?: AgentSession): Promise<string | undefined>;

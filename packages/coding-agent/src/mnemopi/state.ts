@@ -1,7 +1,9 @@
 import { dirname } from "node:path";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type {
+	AppliedFact,
 	MemoryFacadeStats,
+	Metadata,
 	MnemopiOptions,
 	RecallResult,
 	RememberFacadeOptions,
@@ -246,6 +248,10 @@ export interface MnemopiSessionStateApi {
 	): Promise<string>;
 	getScopedStats(): Promise<MnemopiBankStats[]>;
 	consolidate(options?: MnemopiConsolidateOptions): Promise<void>;
+	/** Fact lines the memory model finds in `text`; nothing is stored. */
+	extractFactsScoped(text: string): Promise<string[]>;
+	/** Reconcile `facts` against the retain bank's stored facts and write the result as fact rows. */
+	saveFactsScoped(facts: readonly string[], metadata?: Metadata): Promise<AppliedFact[]>;
 }
 
 /**
@@ -616,6 +622,18 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		return store.remember(scrubbed, scrubbedOptions);
 	}
 
+	async extractFactsScoped(text: string): Promise<string[]> {
+		const parent = this.#remoteParent();
+		if (parent) return await parent.extractFactsScoped(text);
+		return await this.#local().retain.memory.extractFacts(text);
+	}
+
+	async saveFactsScoped(facts: readonly string[], metadata?: Metadata): Promise<AppliedFact[]> {
+		const parent = this.#remoteParent();
+		if (parent) return await parent.saveFactsScoped(facts, metadata);
+		return await this.#local().retain.memory.saveFacts(facts, metadata);
+	}
+
 	async recallForContext(query: string, signal?: AbortSignal): Promise<string | undefined> {
 		return (await this.#recallBlock(query, signal))?.text || undefined;
 	}
@@ -660,27 +678,8 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 	): Promise<T[] | undefined> {
 		if (signal?.aborted) return undefined;
 		if (candidates.length === 0) return candidates;
-		const { settings, modelRegistry } = this.session;
-		const nativeOnly = cfgMnemopiRecallRelevance.get(settings) === "auto";
 		try {
-			const judge =
-				this.#automaticRecallJudge ??
-				resolveJudge({
-					settings,
-					registry: modelRegistry,
-					sessionModel: this.session.model,
-					sessionId: this.sessionId,
-					metadataResolver: provider => this.session.agent.metadataForProvider(provider),
-					purpose: "memory-relevance",
-					onUsage: journalJudgmentUsage(this.session.sessionManager),
-					telemetry: this.session.agent.telemetry,
-					cache: sharedJudgmentCache(),
-				});
-			return await filterRelevantMemories(query, candidates, judge, {
-				signal,
-				timeoutMs: this.#automaticRecallTimeoutMs,
-				nativeOnly,
-			});
+			return await this.#judgeRelevant(query, candidates, signal);
 		} catch (error) {
 			if (!signal?.aborted) {
 				logger.warn("Mnemopi: automatic recall relevance check failed", { error: toError(error).message });
@@ -692,6 +691,54 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 			}
 			return undefined;
 		}
+	}
+
+	/**
+	 * Narrows an explicit search's `candidates` the way automatic recall does (same judge, deadline and usage
+	 * journaling). `unavailable`: relevance filtering is off or no native judge resolves, so `items` are
+	 * unfiltered. `failed`: the judge errored or timed out, so `items` is empty. Throws only on the caller's abort.
+	 */
+	async filterSearchRelevance<T extends { content: string }>(
+		query: string,
+		candidates: T[],
+		signal?: AbortSignal,
+	): Promise<{ items: T[]; relevance: "applied" | "unavailable" | "failed" }> {
+		if (!this.#relevanceFilterActive()) return { items: candidates, relevance: "unavailable" };
+		if (candidates.length === 0) return { items: candidates, relevance: "applied" };
+		try {
+			return { items: await this.#judgeRelevant(query, candidates, signal), relevance: "applied" };
+		} catch (error) {
+			signal?.throwIfAborted();
+			logger.warn("Mnemopi: memory search relevance check failed", { error: toError(error).message });
+			return { items: [], relevance: "failed" };
+		}
+	}
+
+	/** The relevance judgment automatic recall and explicit search share; throws when the judge fails or times out. */
+	async #judgeRelevant<T extends { content: string }>(
+		query: string,
+		candidates: readonly T[],
+		signal?: AbortSignal,
+	): Promise<T[]> {
+		const { settings, modelRegistry } = this.session;
+		const judge =
+			this.#automaticRecallJudge ??
+			resolveJudge({
+				settings,
+				registry: modelRegistry,
+				sessionModel: this.session.model,
+				sessionId: this.sessionId,
+				metadataResolver: provider => this.session.agent.metadataForProvider(provider),
+				purpose: "memory-relevance",
+				onUsage: journalJudgmentUsage(this.session.sessionManager),
+				telemetry: this.session.agent.telemetry,
+				cache: sharedJudgmentCache(),
+			});
+		return await filterRelevantMemories(query, candidates, judge, {
+			signal,
+			timeoutMs: this.#automaticRecallTimeoutMs,
+			nativeOnly: cfgMnemopiRecallRelevance.get(settings) === "auto",
+		});
 	}
 
 	/** `off`, and `auto` without a native judge, recall exactly as before relevance filtering existed. */

@@ -87,6 +87,9 @@ const serveBank: RpcServe<Mnemopi, MnemopiBankProtocol> = {
 		banks.delete(bank);
 		bank.close();
 	},
+	extractFacts: (bank, text) => bank.extractFacts(text),
+	saveFacts: async (bank, facts, metadata) =>
+		bank.applyReconciledFacts(await bank.reconcileFacts(await bank.findFactCandidates(facts)), { metadata }),
 };
 
 function isInit(value: unknown): value is MnemopiStoreInit {
