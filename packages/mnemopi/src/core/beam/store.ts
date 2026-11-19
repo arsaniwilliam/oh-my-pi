@@ -73,6 +73,8 @@ const TRUST_TIERS: Record<string, true> = {
 	IMPORTED: true,
 };
 const SCRATCHPAD_MAX_ITEMS = Number.parseInt(process.env.MNEMOPI_SP_MAX ?? "1000", 10);
+/** Active `memory_type = 'fact'` working rows a session keeps when `BeamConfig.factLimit` is unset. */
+export const DEFAULT_FACT_LIMIT = 2000;
 
 function metadataJson(metadata: Metadata | null | undefined): string | null {
 	return metadata == null ? null : JSON.stringify(metadata);
@@ -162,9 +164,17 @@ function invalidateCaches(beam: BeamMemoryState): void {
 	beam.caches.queryCache?.invalidate();
 }
 
+/**
+ * Exact-content match among the session's live rows. Superseded or expired rows are
+ * skipped: refreshing one would leave the restated memory invisible to recall.
+ */
 function findDuplicate(beam: BeamMemoryState, content: string): string | null {
-	using statement = beam.db.prepare("SELECT id FROM working_memory WHERE content = ? AND session_id = ? LIMIT 1");
-	const row = statement.get(content, beam.sessionId) as { id: string } | null;
+	using statement = beam.db.prepare(
+		`SELECT id FROM working_memory
+		 WHERE content = ? AND session_id = ? AND superseded_by IS NULL AND (valid_until IS NULL OR valid_until > ?)
+		 LIMIT 1`,
+	);
+	const row = statement.get(content, beam.sessionId, toUtcIso()) as { id: string } | null;
 	return row?.id ?? null;
 }
 
@@ -233,8 +243,10 @@ function purgeWorkingMemoryArtifacts(db: BeamMemoryState["db"], ids: readonly st
  * eligible: `consolidated_at IS NULL` no longer suffices on its own, since
  * restored or imported durable rows legitimately carry a NULL consolidation
  * marker with an old event timestamp (issue #4819). Rows flagged `IMPORTED`
- * are treated as durable and never trimmed, and trimmed rows cascade all linked
- * artifacts via `purgeWorkingMemoryArtifacts`.
+ * and `memory_type = 'fact'` rows are durable and never trimmed (facts are
+ * bounded by {@link capFactRows} instead), and trimmed rows cascade all linked
+ * artifacts via `purgeWorkingMemoryArtifacts`. `insertedIds` are the rows the
+ * caller just wrote; the fact cap never evicts them.
  *
  * Rows are addressed by rowid, not `id`: `id TEXT PRIMARY KEY` admits NULL (a
  * database rebuilt by SQLite's `.recover` can hold such rows), and one NULL id in
@@ -245,53 +257,93 @@ function purgeWorkingMemoryArtifacts(db: BeamMemoryState["db"], ids: readonly st
  * id, which cannot match a NULL id, so for each trimmed row with no id the trim
  * removes one `fts_working` entry with no id and the same text.
  */
-function trimWorkingMemory(beam: BeamMemoryState): void {
+function trimWorkingMemory(beam: BeamMemoryState, insertedIds: readonly string[]): void {
+	transaction(beam.db, () => {
+		trimTransientRows(beam);
+		capFactRows(beam, insertedIds);
+	});
+}
+
+function trimTransientRows(beam: BeamMemoryState): void {
 	const limit = beam.config.workingMemoryLimit;
 	if (!Number.isFinite(limit) || limit <= 0) return;
 	const ttlHours = beam.config.workingMemoryTtlHours;
 	const cutoff = toUtcIso(new Date(Date.now() - ttlHours * 3_600_000));
-	transaction(beam.db, () => {
-		using selectStatement = beam.db.prepare(`
-			SELECT CAST(rowid AS TEXT) AS row_key, id,
-				CASE WHEN id IS NULL THEN COALESCE(embed_text, content) END AS unkeyed_text
-			FROM working_memory
-			WHERE session_id = ?
-			  AND consolidated_at IS NULL
-			  AND trust_tier IS NOT 'IMPORTED'
-			  AND (
-				timestamp < ? OR
-				rowid NOT IN (
-					SELECT rowid FROM working_memory
-					WHERE session_id = ? AND consolidated_at IS NULL AND trust_tier IS NOT 'IMPORTED'
-					ORDER BY timestamp DESC
-					LIMIT ?
-				)
-			  )
-		`);
-		const trimmed = selectStatement.all(beam.sessionId, cutoff, beam.sessionId, limit) as {
-			row_key: string;
-			id: unknown;
-			unkeyed_text: string | Uint8Array | null;
-		}[];
-		if (trimmed.length === 0) return;
-		const rowKeys = trimmed.map(row => row.row_key);
-		const placeholders = rowKeys.map(() => "?").join(", ");
-		beam.db.run(`DELETE FROM working_memory WHERE rowid IN (${placeholders}) AND session_id = ?`, [
-			...rowKeys,
-			beam.sessionId,
-		]);
-		const unkeyed = trimmed.filter(row => row.id === null);
-		if (unkeyed.length > 0) {
-			using searchStatement = beam.db.prepare(
-				"DELETE FROM fts_working WHERE rowid = (SELECT rowid FROM fts_working WHERE id IS NULL AND content = ? LIMIT 1)",
-			);
-			for (const row of unkeyed) searchStatement.run(row.unkeyed_text);
-		}
-		purgeWorkingMemoryArtifacts(
-			beam.db,
-			trimmed.map(row => row.id).filter(id => typeof id === "string"),
+	using selectStatement = beam.db.prepare(`
+		SELECT CAST(rowid AS TEXT) AS row_key, id,
+			CASE WHEN id IS NULL THEN COALESCE(embed_text, content) END AS unkeyed_text
+		FROM working_memory
+		WHERE session_id = ?
+		  AND consolidated_at IS NULL
+		  AND trust_tier IS NOT 'IMPORTED'
+		  AND memory_type IS NOT 'fact'
+		  AND (
+			timestamp < ? OR
+			rowid NOT IN (
+				SELECT rowid FROM working_memory
+				WHERE session_id = ? AND consolidated_at IS NULL AND trust_tier IS NOT 'IMPORTED'
+				  AND memory_type IS NOT 'fact'
+				ORDER BY timestamp DESC
+				LIMIT ?
+			)
+		  )
+	`);
+	const trimmed = selectStatement.all(beam.sessionId, cutoff, beam.sessionId, limit) as {
+		row_key: string;
+		id: unknown;
+		unkeyed_text: string | Uint8Array | null;
+	}[];
+	if (trimmed.length === 0) return;
+	const rowKeys = trimmed.map(row => row.row_key);
+	const placeholders = rowKeys.map(() => "?").join(", ");
+	beam.db.run(`DELETE FROM working_memory WHERE rowid IN (${placeholders}) AND session_id = ?`, [
+		...rowKeys,
+		beam.sessionId,
+	]);
+	const unkeyed = trimmed.filter(row => row.id === null);
+	if (unkeyed.length > 0) {
+		using searchStatement = beam.db.prepare(
+			"DELETE FROM fts_working WHERE rowid = (SELECT rowid FROM fts_working WHERE id IS NULL AND content = ? LIMIT 1)",
 		);
-	});
+		for (const row of unkeyed) searchStatement.run(row.unkeyed_text);
+	}
+	purgeWorkingMemoryArtifacts(
+		beam.db,
+		trimmed.map(row => row.id).filter(id => typeof id === "string"),
+	);
+}
+
+/**
+ * Keep at most `factLimit` active fact rows in the session. The overflow is soft-invalidated
+ * (never deleted): never-recalled rows go first, oldest first, then the least recently
+ * recalled. `protectedIds` are always kept so a fresh write is never its own victim.
+ */
+function capFactRows(beam: BeamMemoryState, protectedIds: readonly string[]): void {
+	const configured = beam.config.factLimit ?? DEFAULT_FACT_LIMIT;
+	if (!Number.isFinite(configured) || configured <= 0) return;
+	const limit = Math.floor(configured);
+	const now = toUtcIso();
+	const active = `session_id = ? AND memory_type = 'fact' AND superseded_by IS NULL
+		AND (valid_until IS NULL OR valid_until > ?)`;
+	using countStatement = beam.db.prepare(`SELECT COUNT(*) AS total FROM working_memory WHERE ${active}`);
+	const { total } = countStatement.get(beam.sessionId, now) as { total: number };
+	if (total <= limit) return;
+	// Keep order: recalled rows by latest recall, then never-recalled rows by recency.
+	using selectStatement = beam.db.prepare(`
+		SELECT id FROM working_memory WHERE ${active}
+		ORDER BY last_recalled IS NULL ASC, COALESCE(last_recalled, timestamp) DESC, timestamp DESC
+	`);
+	const rows = selectStatement.all(beam.sessionId, now) as { id: string }[];
+	const kept = new Set(protectedIds);
+	let keptCount = rows.reduce((count, row) => (kept.has(row.id) ? count + 1 : count), 0);
+	for (const row of rows) {
+		if (kept.has(row.id)) continue;
+		if (keptCount < limit) {
+			keptCount++;
+			continue;
+		}
+		invalidate(beam, row.id);
+	}
 }
 
 function addTemporalAnnotations(beam: BeamMemoryState, memoryId: string, timestamp: string, source: string): void {
@@ -689,7 +741,8 @@ export function remember(beam: BeamMemoryState, content: string, options: StoreR
 				authorId,
 				authorType,
 				channelId,
-				memoryType,
+				// Unset keeps the stored type: a re-stated fact must not lose its trim exemption.
+				options.memoryType ?? null,
 				veracity,
 				veracity,
 				trustTier,
@@ -748,7 +801,7 @@ export function remember(beam: BeamMemoryState, content: string, options: StoreR
 		extractionSource,
 		Boolean(options.extractEntities ?? options.extract_entities),
 	);
-	trimWorkingMemory(beam);
+	trimWorkingMemory(beam, [memoryId]);
 	compactGraphLinks(beam, WRITE_LINK_COMPACTION_MS);
 	emitEvent(beam, "MEMORY_ADDED", {
 		memoryId,
@@ -820,7 +873,7 @@ export function rememberBatch(
 				metadata: item.metadata ?? undefined,
 			});
 		}
-		trimWorkingMemory(beam);
+		trimWorkingMemory(beam, ids);
 	});
 	invalidateCaches(beam);
 	const embeddingItems: { memoryId: string; content: string }[] = [];
@@ -892,6 +945,25 @@ export function invalidate(beam: BeamMemoryState, memoryId: string, replacementI
 	});
 	if (changed) invalidateCaches(beam);
 	return changed;
+}
+
+/**
+ * Re-stating an active fact row: like a `remember` duplicate hit, bump its timestamp and raise
+ * its importance to at least `importance`, leaving content, source, and veracity as stored.
+ * Returns false when the row is gone, superseded, expired, or not a fact row.
+ */
+export function refreshFact(beam: BeamMemoryState, memoryId: string, importance: number): boolean {
+	const now = toUtcIso();
+	const result = beam.db.run(
+		`UPDATE working_memory SET importance = MAX(importance, ?), timestamp = ?
+		 WHERE id = ? AND session_id = ? AND memory_type = 'fact'
+		   AND superseded_by IS NULL AND (valid_until IS NULL OR valid_until > ?)`,
+		[importance, now, memoryId, beam.sessionId, now],
+	);
+	if (result.changes === 0) return false;
+	emitEvent(beam, "MEMORY_UPDATED", { memoryId, importance });
+	invalidateCaches(beam);
+	return true;
 }
 
 export function getWorkingStats(
