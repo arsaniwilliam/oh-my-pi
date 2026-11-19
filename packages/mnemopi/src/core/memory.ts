@@ -16,6 +16,7 @@ import {
 import { BeamMemory, buildBeamAnnotations, initBeam } from "./beam/index";
 import { reconcileEmbeddingModel } from "./beam/store";
 import type { RecallEnhancedOptions, RecallOptions, RecallResult, SleepResult } from "./beam/types";
+import { extractFactCategoriesSafe } from "./extraction";
 import { EpisodicGraph } from "./episodic-graph";
 import { embedQuery, type Vector } from "./embeddings";
 import {
@@ -581,6 +582,18 @@ export class Mnemopi {
 
 	update(memoryId: string, content: string | null = null, importance: number | null = null): boolean {
 		return this.#withRuntimeOptions("mnemopi.edit", () => this.beam.updateWorking(memoryId, content, importance));
+	}
+
+	/**
+	 * Fact lines the extraction model finds in `text`, without storing anything; `[]` when none qualify
+	 * or the model fails. Uses this instance's completion and extraction prompt, like retention's.
+	 */
+	async extractFacts(text: string): Promise<string[]> {
+		const extracted = await this.#withRuntimeOptions("mnemopi.extract", () => extractFactCategoriesSafe(text));
+		return [...extracted.facts, ...extracted.instructions, ...extracted.preferences, ...extracted.timelines].slice(
+			0,
+			5,
+		);
 	}
 
 	/** Active fact rows each new fact may restate or correct; see {@link findFactCandidates}. */
