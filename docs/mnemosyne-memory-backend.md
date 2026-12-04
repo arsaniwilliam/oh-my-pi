@@ -99,6 +99,17 @@ The full row is always reachable by reading `memory://<memory-id>`, which resolv
 
 Retention writes a marker-free transcript projection: when the host supplies an `embedText` override alongside the stored transcript, that projection is used for embedding, working-memory FTS indexing (`COALESCE(embed_text, content)`), and rebuild-reembedding, so retention protocol markers in the stored transcript do not pollute vector and full-text recall.
 
+## Fact rows, extraction, and the extension API
+
+Fact extraction turns retained text into short, self-contained fact lines stored as working-memory rows with `memory_type = 'fact'`. Unlike ordinary working rows, fact rows are durable: they are exempt from the working-memory TTL and count cap and from sleep consolidation. A per-session cap, `factLimit` (package default `2000`, not a coding-agent setting), soft-invalidates the oldest never-recalled fact rows when exceeded; rows just written are never evicted.
+
+- **Typed text only.** Retention extracts facts from what the user typed. Text the user pasted into a prompt is kept in the transcript but not used for extraction; a message keeps its typed text separately for this purpose.
+- **Pasted-text filter.** Before the memory model sees user text, fenced code blocks longer than 10 lines and runs of 5 or more log, stack-trace, diff, or table lines are removed; surrounding prose stays.
+- **Extraction prompt.** The `memory-extraction` completion uses `memory-extraction-system.md` as its system prompt and the filtered text as the user turn. It keeps preferences, instructions, decisions, corrections and stable facts, drops progress, status and one-off requests, and answers `NO_FACTS` when nothing qualifies.
+- **Reconciliation.** `Mnemopi.findFactCandidates`, `reconcileFacts` (completion task `memory-reconcile`) and `applyReconciledFacts` store a new fact against similar stored facts (cosine similarity at least 0.80, or identical normalized text): `NEW` inserts, `SAME` refreshes the stored row, `UPDATES` inserts the new row and supersedes the old one so recall skips it. A fact without candidates is `NEW` without a model call; no model or an unusable reply also yields `NEW`.
+
+Extensions reach the same pipeline through `ctx.memory.extractFacts`, `saveFacts`, `invalidate`, and `search` with `excludeIds` / `relevant` (see [Extensions](./extensions.md#structured-memory-ctxmemory)). They are Mnemopi-only; other backends return empty results with a `message`. A subagent's calls run against the parent session's banks, while `relevant: true` uses the calling session's own judge role and usage journal. `saveFacts` writes to the retain bank.
+
 ## Recall ranking weights
 
 Recall multiplies each memory's score by a weight for its stored `veracity` label and, for episodic memories, by a weight for its degradation tier. Each weight is read from its environment variable on every recall:
