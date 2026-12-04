@@ -652,3 +652,79 @@ describe("ReviewCommand", () => {
 		expect(showCommit).toHaveBeenCalledWith("abc1234");
 	});
 });
+
+describe("ReviewCommand PR checkout context", () => {
+	const PR_HEAD = "0123456789abcdef0123456789abcdef01234567";
+	const PR_URL = "https://github.com/owner/repo/pull/123";
+	const PR_UPDATED_AT = "2026-06-05T12:00:00Z";
+	const PR_UPDATED_MS = Date.parse(PR_UPDATED_AT);
+	const PR_VIEW = { headRefOid: PR_HEAD, updatedAt: PR_UPDATED_AT };
+
+	beforeEach(() => {
+		spyOn(gh, "retainPrDiffGeneration").mockReturnValue(1);
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	/**
+	 * Line 3 of the reviewer instructions (the rule for reading local file
+	 * context) for a checkout and a diff served from cache at `diffFetchedAt`.
+	 */
+	async function reviewContextRule(checkout: {
+		head: string;
+		status: string;
+		diffFetchedAt: number;
+	}): Promise<string | undefined> {
+		spyOn(vcs, "git").mockReturnValue({
+			headSha: async () => checkout.head,
+			statusPorcelain: async () => checkout.status,
+		} as unknown as VcsGitRepo);
+		spyOn(gh, "getOrFetchPrDiff").mockResolvedValue({
+			...lookup(SAMPLE_PR_DIFF),
+			status: "fresh",
+			fetchedAt: checkout.diffFetchedAt,
+		});
+		const command = new ReviewCommand({ cwd: "/checkout" } as unknown as CustomCommandAPI);
+		const result = await command.execute([PR_URL], { hasUI: false } as unknown as HookCommandContext);
+		return result?.match(/^3\. .*$/m)?.[0];
+	}
+
+	it("lets reviewers read the working tree when the checkout is clean at the PR head and the cached diff postdates the PR update", async () => {
+		const viewSpy = spyOn(github, "json").mockResolvedValue(PR_VIEW);
+
+		const rule = await reviewContextRule({ head: PR_HEAD, status: "", diffFetchedAt: PR_UPDATED_MS + 60_000 });
+
+		expect(rule).toBe(
+			"3. MAY read full files from the working tree via `read` (the checkout is clean at the PR head)",
+		);
+		expect(viewSpy).toHaveBeenCalledWith(
+			"/checkout",
+			["pr", "view", "123", "--repo", "owner/repo", "--json", "headRefOid,updatedAt"],
+			undefined,
+			{ repoProvided: true },
+		);
+	});
+
+	it.each([
+		{ name: "HEAD differs from the PR head", head: "f".repeat(40), status: "", stale: false, lookup: "resolve" },
+		{ name: "tracked files are modified", head: PR_HEAD, status: " M src/pr.ts\n", stale: false, lookup: "resolve" },
+		{ name: "the PR head lookup fails", head: PR_HEAD, status: "", stale: false, lookup: "reject" },
+		{ name: "the cached diff predates the PR update", head: PR_HEAD, status: "", stale: true, lookup: "resolve" },
+	])("keeps the PR-diff-only rule when $name", async ({ head, status, stale, lookup }) => {
+		const viewSpy = spyOn(github, "json");
+		if (lookup === "reject") viewSpy.mockRejectedValue(new Error("authentication required"));
+		else viewSpy.mockResolvedValue(PR_VIEW);
+
+		const rule = await reviewContextRule({
+			head,
+			status,
+			diffFetchedAt: PR_UPDATED_MS + (stale ? -60_000 : 60_000),
+		});
+
+		expect(rule).toBe(
+			"3. NEVER read local workspace files for PR file context; use the fetched PR diff, the exact Diff URL in the Changed Files table, or `pr://owner/repo/123/diff/all?at=1` only",
+		);
+	});
+});

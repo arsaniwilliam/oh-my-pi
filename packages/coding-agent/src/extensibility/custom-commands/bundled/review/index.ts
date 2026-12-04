@@ -12,6 +12,7 @@ import { parseInternalUrl } from "../../../../internal-urls/parse";
 import reviewCustomRequestTemplate from "../../../../prompts/review-custom-request.md" with { type: "text" };
 import reviewHeadlessRequestTemplate from "../../../../prompts/review-headless-request.md" with { type: "text" };
 import * as gh from "../../../../tools/gh";
+import type { GhPrViewData } from "../../../../tools/gh-types";
 import * as glab from "../../../../tools/glab-mr";
 import { resolveToCwd } from "../../../../tools/path-utils";
 import { listDirectChildRepos } from "../../../../utils/active-repo-context";
@@ -27,6 +28,7 @@ import {
 	readUncommittedReviewTarget,
 	resolveLocalReviewTarget,
 	reviewRepository,
+	withPrCheckoutRepository,
 } from "./target";
 
 /** `/review [<dir>] [<ref> | #N | !N] [instructions]` after resolution. */
@@ -215,6 +217,49 @@ function extractReviewPrRefsFromText(text: string): ReviewPrRef[] {
 	);
 }
 
+const PR_HEAD_CHECKOUT_CONTEXT_INSTRUCTION =
+	"MAY read full files from the working tree via `read` (the checkout is clean at the PR head)";
+
+/**
+ * When a GitHub PR's checkout sits at the PR head with no tracked changes,
+ * the PR's last update time (epoch ms); otherwise `undefined`. Any probe,
+ * lookup, or parse failure yields `undefined`.
+ */
+async function prHeadCheckoutUpdatedAt(cwd: string, ref: ReviewPrRef): Promise<number | undefined> {
+	try {
+		const repo = vcs.git(cwd);
+		const localHead = repo ? await repo.headSha() : null;
+		if (!repo || !localHead) return undefined;
+		const pr = await github.json<GhPrViewData>(
+			cwd,
+			["pr", "view", String(ref.number), "--repo", ref.repo, "--json", "headRefOid,updatedAt"],
+			undefined,
+			{ repoProvided: true },
+		);
+		if (pr.headRefOid !== localHead || !pr.updatedAt) return undefined;
+		const updatedAt = Date.parse(pr.updatedAt);
+		if (Number.isNaN(updatedAt)) return undefined;
+		const dirty = await repo.statusPorcelain({ untracked: "no" });
+		return dirty.trim() ? undefined : updatedAt;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Local files match the reviewed diff only when the checkout is clean at the
+ * PR head and the diff was fetched now or after the PR's last update; a
+ * cached diff from before a push would otherwise disagree with the checkout.
+ */
+function prHeadCheckoutContextInstruction(
+	checkoutUpdatedAt: number | undefined,
+	lookup: gh.ViewLookupResult<gh.PrDiffPayload>,
+): string | undefined {
+	if (checkoutUpdatedAt === undefined) return undefined;
+	const fetchedNow = lookup.status === "miss" || lookup.status === "refreshed" || lookup.status === "disabled";
+	return fetchedNow || lookup.fetchedAt >= checkoutUpdatedAt ? PR_HEAD_CHECKOUT_CONTEXT_INSTRUCTION : undefined;
+}
+
 /** Fetch one PR/MR patch and freeze it before any overlay or LLM prompt is built; throws on fetch failure. */
 export async function fetchPrReviewTarget(cwd: string, ref: ReviewPrRef): Promise<ResolvedReviewTarget> {
 	const label = formatReviewRefLabel(ref);
@@ -245,6 +290,7 @@ export async function fetchPrReviewTarget(cwd: string, ref: ReviewPrRef): Promis
 			);
 		}
 	}
+	const checkoutUpdatedAt = prHeadCheckoutUpdatedAt(cwd, ref);
 	try {
 		const lookup = await gh.getOrFetchPrDiff({
 			cwd,
@@ -265,6 +311,7 @@ export async function fetchPrReviewTarget(cwd: string, ref: ReviewPrRef): Promis
 		return createResolvedReviewTarget("pr", label, lookup.payload.unified, `${label} has no diff content available`, {
 			prDiffUrl: `pr://${ref.repo}/${ref.number}/diff`,
 			prDiffQuery: generationAt !== null ? `?at=${generationAt}` : "",
+			contextInstruction: prHeadCheckoutContextInstruction(await checkoutUpdatedAt, lookup),
 		});
 	} catch (error) {
 		throw new Error(
@@ -639,7 +686,9 @@ export class ReviewCommand implements CustomCommand {
 		if (prRef) {
 			try {
 				const target = await resolvePrReviewTarget(request.cwd, ctx, prRef);
-				const result = target ? reviewTargetPrompt(ctx, target, extraInstructions) : undefined;
+				const result = target
+					? reviewTargetPrompt(ctx, withPrCheckoutRepository(target, request.cwd, sessionCwd), extraInstructions)
+					: undefined;
 				return (
 					result ??
 					(ctx.hasUI ? undefined : `Unable to review ${formatReviewRefLabel(prRef)}: no diff content available.`)
@@ -657,7 +706,9 @@ export class ReviewCommand implements CustomCommand {
 		const repository = reviewRepository(cwd, sessionCwd);
 		if (choice.kind === "pr") {
 			const target = await resolvePrReviewTarget(cwd, ctx, choice.ref);
-			return target ? reviewTargetPrompt(ctx, target, extraInstructions) : undefined;
+			return target
+				? reviewTargetPrompt(ctx, withPrCheckoutRepository(target, cwd, sessionCwd), extraInstructions)
+				: undefined;
 		}
 		if (choice.kind === "custom") {
 			const instructions = await ctx.ui.editor(
