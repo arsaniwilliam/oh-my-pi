@@ -977,6 +977,15 @@ export interface ExtensionLiveSession {
 	stop(): Promise<void>;
 }
 
+/** How a move asked for with {@link ExtensionContext.requestSessionMove} ended. */
+export type SessionMoveOutcome =
+	/** The session lives in `cwd` now, and the move notice is in its transcript. */
+	| { status: "moved"; fromCwd: string; cwd: string }
+	/** The session stayed where it was; `error` says why. */
+	| { status: "failed"; error: string }
+	/** The turn that asked for the move was interrupted (Esc, a session switch) before it ended. */
+	| { status: "cancelled" };
+
 export interface ExtensionContext {
 	/** UI methods for user interaction */
 	ui: ExtensionUIContext;
@@ -1113,6 +1122,13 @@ export interface ExtensionContext {
 	 * Optional: present only in hosts that run live sessions (currently interactive mode).
 	 */
 	startLive?(options: ExtensionLiveStartOptions): Promise<ExtensionLiveSession>;
+	/**
+	 * Move this session to the existing directory `cwd` (absolute) as `/move <cwd>` does, without its prompts,
+	 * once the running turn ends: before queued steers, follow-ups, loop iterations or goal continuations start
+	 * the next one. Idle, it moves at once. Resolves when the move has settled.
+	 * Optional: present only for the top-level session of the interactive TUI.
+	 */
+	requestSessionMove?(cwd: string): Promise<SessionMoveOutcome>;
 	/**
 	 * Run `run` as a background job of this session's agent and return its id at once. `wait`, `cancel`,
 	 * `proc://` and the job list treat it like a native job: cancelling aborts `signal`, the string `run`
@@ -2840,6 +2856,7 @@ export interface ExtensionContextActions {
 	getContextBreakdown?: () => Promise<ContextBreakdown | undefined>;
 	runEphemeralTurn?: (options: EphemeralTurnOptions) => Promise<EphemeralTurnResult>;
 	startLive?: (options: ExtensionLiveStartOptions) => Promise<ExtensionLiveSession>;
+	requestSessionMove?: (cwd: string) => Promise<SessionMoveOutcome>;
 }
 
 /** Actions for ExtensionCommandContext (ctx.* in command handlers). */

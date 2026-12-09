@@ -1834,6 +1834,26 @@ export class CommandController {
 	}
 
 	/**
+	 * `/move <resolvedPath>` for an existing directory, without the overlay or the create-directory prompt: the
+	 * move an agent asked for (see `AgentMoveController`). True once the session lives in `resolvedPath`;
+	 * failures show and roll back as for `/move`.
+	 */
+	async moveSessionToDirectory(resolvedPath: string): Promise<boolean> {
+		const cwd = this.ctx.sessionManager.getCwd();
+		const moved = await this.#withSessionMove(async () => {
+			if (this.ctx.session.isStreaming) {
+				await this.ctx.session.withQueueDrainPaused(() => this.ctx.session.abort({ reason: USER_INTERRUPT_LABEL }));
+			}
+			return this.#relocateSession(resolvedPath);
+		});
+		if (moved) {
+			this.ctx.present(() => successLineView(`Moved to ${resolvedPath}`));
+			await announceSessionMove(this.ctx.session, { fromCwd: cwd, cwd: resolvedPath });
+		}
+		return moved;
+	}
+
+	/**
 	 * `/wt [<branch>]` — fork the checkout into a new worktree (an ovnfs
 	 * checkout when ovnfs is found, else a linked git worktree) on
 	 * `branch` (default `wt/<timestamp>`), carrying uncommitted changes along
