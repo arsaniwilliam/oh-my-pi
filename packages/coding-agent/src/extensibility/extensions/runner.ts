@@ -669,6 +669,7 @@ export class ExtensionRunner {
 	#getContextBreakdownFn: () => Promise<ContextBreakdown | undefined> = async () => undefined;
 	#runEphemeralTurnFn?: ExtensionContextActions["runEphemeralTurn"];
 	#startLiveFn?: ExtensionContextActions["startLive"];
+	#requestSessionMoveFn?: ExtensionContextActions["requestSessionMove"];
 	#ephemeralTurnBlocker = new AsyncLocalStorage<string | undefined>();
 	#asyncJobs?: ExtensionAsyncJobAccess;
 	/** Closers of `ctx.startAgent` agents that outlive their turns; run at session shutdown. */
@@ -1079,6 +1080,7 @@ export class ExtensionRunner {
 		this.#getContextBreakdownFn = contextActions.getContextBreakdown ?? (async () => undefined);
 		this.#runEphemeralTurnFn = contextActions.runEphemeralTurn;
 		this.#startLiveFn = contextActions.startLive;
+		this.#requestSessionMoveFn = contextActions.requestSessionMove;
 
 		// Command context actions (optional, only for interactive mode)
 		if (commandContextActions) {
@@ -2245,6 +2247,8 @@ export class ExtensionRunner {
 					}
 				: undefined,
 			startLive: this.#startLiveFn,
+			// The session's own agent only: an advisor sharing this runner must not move it.
+			requestSessionMove: agent.kind === "main" ? this.#requestSessionMoveFn : undefined,
 			startAsyncJob: jobHost ? (label, run, options) => startExtensionJob(jobHost, label, run, options) : undefined,
 			startAgent:
 				jobHost && agentAccess

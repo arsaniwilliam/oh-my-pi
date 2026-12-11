@@ -32,6 +32,7 @@ import type {
 	ExtensionSessionModes,
 	PlanReviewChoice,
 	PlanReviewRequestedEvent,
+	SessionMoveOutcome,
 } from "../extensibility/extensions/types";
 import type { Skill } from "../extensibility/skills";
 import type { DialogVim } from "../ui/composer/vim-editor";
@@ -1086,6 +1087,8 @@ export interface InteractiveModeContext {
 	handleLiveCommand(): Promise<void>;
 	/** Start a live session whose audio runs on an extension's own WebRTC peer (`ctx.startLive`). */
 	startRemoteLive(options: ExtensionLiveStartOptions): Promise<ExtensionLiveSession>;
+	/** Move to the existing directory `cwd` like `/move <cwd>` once the running turn ends (`ctx.requestSessionMove`). */
+	requestSessionMove(cwd: string): Promise<SessionMoveOutcome>;
 	/** Start a `/record` screen capture, or stop the running one. */
 	toggleRecording(): Promise<void>;
 	executeCompaction(

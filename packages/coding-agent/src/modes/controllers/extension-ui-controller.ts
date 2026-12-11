@@ -426,6 +426,7 @@ export class ExtensionUiController {
 			getContextBreakdown: () => computeSessionContextBreakdownWithSavings(session),
 			runEphemeralTurn: args => session.runEphemeralTurn(args),
 			startLive: options => this.ctx.startRemoteLive(options),
+			requestSessionMove: cwd => this.ctx.requestSessionMove(cwd),
 		};
 		const commandActions: ExtensionCommandContextActions = {
 			getContextUsage: () => session.getContextUsage(),

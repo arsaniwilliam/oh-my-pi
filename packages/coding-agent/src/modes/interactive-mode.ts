@@ -80,6 +80,7 @@ import type {
 	SessionModeRequest,
 	SessionModeResult,
 	SessionModeState,
+	SessionMoveOutcome,
 	ExtensionCustomFactory,
 } from "../extensibility/extensions/types";
 import type { Skill } from "../extensibility/skills";
@@ -246,6 +247,7 @@ import {
 import { type PlanSaveOverlayResult } from "./view-model/overlays/plan-save-overlay";
 import { ServedModelTracker } from "../session/transcript/served-model-marker";
 
+import { AgentMoveController } from "./controllers/agent-move-controller";
 import { BtwController } from "./controllers/btw-controller";
 import { CleanseCommandController } from "./controllers/cleanse-command-controller";
 import { CommandController } from "./controllers/command-controller";
@@ -1463,6 +1465,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	readonly #omfgController: OmfgController;
 	readonly #cleanseController: CleanseCommandController;
 	readonly #commandController: CommandController;
+	/** Moves the agent asked for: after its turn ends, before automatic submissions or queued input start another. */
+	readonly #agentMove = new AgentMoveController(this, cwd => this.#commandController.moveSessionToDirectory(cwd));
 	readonly #todoCommandController: TodoCommandController;
 	readonly #liveCommandController: LiveCommandController;
 	readonly #eventController: EventController;
@@ -3012,7 +3016,8 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.session.isStreaming ||
 			this.session.isCompacting ||
 			this.session.hasPostPromptWork ||
-			this.session.isRunActive
+			this.session.isRunActive ||
+			this.#agentMove.pending
 		);
 	}
 
@@ -7177,6 +7182,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	showError(message: string): void {
+		this.#agentMove.noteError(message);
 		this.#pendingSubmittedInput = undefined;
 		this.#pendingSubmissionPreservesDraft = false;
 		this.clearOptimisticUserMessage();
@@ -7543,6 +7549,10 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	withBtwSessionMove(operation: () => Promise<boolean>): Promise<boolean> {
 		return this.#btwController.withSessionMove(operation);
+	}
+
+	requestSessionMove(cwd: string): Promise<SessionMoveOutcome> {
+		return this.#agentMove.request(cwd);
 	}
 
 	handleRenameCommand(title: string): Promise<void> {
