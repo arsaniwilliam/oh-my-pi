@@ -31,7 +31,9 @@ import { compileModelPatterns } from "../utils/model-patterns";
 import { DEFAULT_USAGE_RESERVE_PCT } from "@oh-my-pi/pi-ai/auth-storage";
 import { configureProviderStoreResponses } from "@oh-my-pi/pi-ai/providers/openai-responses-state";
 import { configureCodexAccessPrograms } from "@oh-my-pi/pi-ai/providers/openai-codex/access-programs";
+import { invalidateAwsCredentialCache } from "@oh-my-pi/pi-ai/providers/aws-credentials";
 import { configureProviderMaxInFlightRequests, configureProviderSlotBroker } from "@oh-my-pi/pi-ai/stream";
+import { setAwsDefaultProfile } from "@oh-my-pi/pi-ai/utils/aws-profile";
 import { THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
 import { formatKeyHint } from "../ui/keys/hints";
 import { AUTO_THINKING, getConfiguredThinkingLevelMetadata, getThinkingLevelMetadata } from "../thinking/levels";
@@ -1399,6 +1401,25 @@ export const cfgProvidersCacheRetention = register({
 			{ value: "none", label: "Off", description: "Disable prompt caching and cache-affinity routing" },
 		],
 	},
+});
+
+export const cfgProvidersBedrockProfile = register({
+	id: "providers.bedrock.profile",
+	type: "string",
+	default: "",
+	ui: {
+		tab: "providers",
+		group: "Services",
+		label: "Bedrock AWS profile",
+		description:
+			"AWS shared-config profile for Amazon Bedrock and Bedrock Mantle; takes precedence over AWS_PROFILE and is not exported to tool shells. Empty uses AWS_PROFILE or the default profile.",
+	},
+});
+// Process-wide and in-memory only: exporting AWS_PROFILE would switch the identity of
+// every `aws` CLI call the agent's shells make.
+effect(cfgProvidersBedrockProfile, profile => {
+	invalidateAwsCredentialCache();
+	setAwsDefaultProfile(profile);
 });
 
 export const cfgProvidersCacheWarming = register({

@@ -108,7 +108,7 @@ The variables below supply credentials after runtime/config overrides and stored
 | `github-copilot` | `COPILOT_GITHUB_TOKEN`                                                                                                                                  |
 | `cursor`         | `CURSOR_ACCESS_TOKEN`                                                                                                                                   |
 | `azure`          | `AZURE_OPENAI_API_KEY`                                                                                                                                  |
-| `amazon-bedrock` | `AWS_BEARER_TOKEN_BEDROCK`, AWS profiles, `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`, or an ECS/IRSA/EC2 credential chain                            |
+| `amazon-bedrock` | `AWS_BEARER_TOKEN_BEDROCK`, AWS profiles (`providers.bedrock.profile` setting, else `AWS_PROFILE`), `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`, or an ECS/IRSA/EC2 credential chain                            |
 
 ### Additional hosted providers
 
