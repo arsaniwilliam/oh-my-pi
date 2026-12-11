@@ -6,9 +6,17 @@ import { dbPath as configuredDbPath } from "../config";
 import { closeQuietly } from "../db";
 import type { MemoryInput, Metadata } from "../types";
 import { BankManager } from "./banks";
+import {
+	type AppliedFact,
+	type ApplyFactsOptions,
+	type FactReconcileItem,
+	type ReconciledFact,
+	reconcileFacts,
+} from "./beam/facts";
 import { BeamMemory, buildBeamAnnotations, initBeam } from "./beam/index";
 import { reconcileEmbeddingModel } from "./beam/store";
 import type { RecallEnhancedOptions, RecallOptions, RecallResult, SleepResult } from "./beam/types";
+import { extractFactCategoriesSafe } from "./extraction";
 import { EpisodicGraph } from "./episodic-graph";
 import { embedQuery, type Vector } from "./embeddings";
 import {
@@ -64,6 +72,11 @@ export interface MnemopiOptions {
 	 * would exit before completing. Defaults to `true`.
 	 */
 	readonly reconcile?: boolean;
+	/**
+	 * Most active `memory_type = 'fact'` working rows this session keeps (default 2000); the
+	 * oldest never-recalled ones are soft-invalidated past it. `0` disables the cap.
+	 */
+	readonly factLimit?: number;
 }
 
 export interface RememberInput extends MemoryInput {
@@ -438,6 +451,7 @@ export class Mnemopi {
 				proactiveLinking: options.proactiveLinking,
 				polyphonicRecall: options.polyphonicRecall,
 				enhancedRecall: options.enhancedRecall,
+				config: { factLimit: options.factLimit },
 			});
 			this.#ownsDb = options.db === undefined;
 			if (options.db !== undefined) {
@@ -568,6 +582,33 @@ export class Mnemopi {
 
 	update(memoryId: string, content: string | null = null, importance: number | null = null): boolean {
 		return this.#withRuntimeOptions("mnemopi.edit", () => this.beam.updateWorking(memoryId, content, importance));
+	}
+
+	/**
+	 * Fact lines the extraction model finds in `text`, without storing anything; `[]` when none qualify
+	 * or the model fails. Uses this instance's completion and extraction prompt, like retention's.
+	 */
+	async extractFacts(text: string): Promise<string[]> {
+		const extracted = await this.#withRuntimeOptions("mnemopi.extract", () => extractFactCategoriesSafe(text));
+		return [...extracted.facts, ...extracted.instructions, ...extracted.preferences, ...extracted.timelines].slice(
+			0,
+			5,
+		);
+	}
+
+	/** Active fact rows each new fact may restate or correct; see {@link findFactCandidates}. */
+	findFactCandidates(facts: readonly string[]): Promise<FactReconcileItem[]> {
+		return this.#withRuntimeOptions("mnemopi.recall", () => this.beam.findFactCandidates(facts));
+	}
+
+	/** One memory-model call deciding `NEW` / `SAME` / `UPDATES` per fact; see {@link reconcileFacts}. */
+	reconcileFacts(items: readonly FactReconcileItem[]): Promise<ReconciledFact[]> {
+		return this.#withRuntimeOptions("mnemopi.extract", () => reconcileFacts(items));
+	}
+
+	/** Insert, refresh, or supersede fact rows per verdict; see {@link applyReconciledFacts}. */
+	applyReconciledFacts(reconciled: readonly ReconciledFact[], options: ApplyFactsOptions = {}): AppliedFact[] {
+		return this.#withRuntimeOptions("mnemopi.retain", () => this.beam.applyReconciledFacts(reconciled, options));
 	}
 
 	sleep(dryRun = false): SleepResult {

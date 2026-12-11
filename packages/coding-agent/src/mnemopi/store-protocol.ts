@@ -9,7 +9,9 @@
  * embeds). Everything after it is an RPC frame of `../thread/rpc`.
  */
 import type {
+	AppliedFact,
 	MemoryFacadeStats,
+	Metadata,
 	MnemopiOptions,
 	RecallEnhancedOptions,
 	RecallFacadeOptions,
@@ -85,4 +87,8 @@ export type MnemopiBankProtocol = {
 	sleep: RpcMethod<[allSessions: boolean], void>;
 	flushExtractions: RpcMethod<[], void>;
 	close: RpcMethod<[], void>;
+	/** Fact lines the bank's extraction model finds in `text`; nothing is stored. */
+	extractFacts: RpcMethod<[text: string], string[]>;
+	/** Reconciles `facts` against the bank's stored facts and writes the result as fact rows. */
+	saveFacts: RpcMethod<[facts: readonly string[], metadata: Metadata | null], AppliedFact[]>;
 };

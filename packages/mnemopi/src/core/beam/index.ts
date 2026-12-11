@@ -20,9 +20,18 @@ import {
 	sleep,
 	sleepAllSessions,
 } from "./consolidate";
+import {
+	type AppliedFact,
+	type ApplyFactsOptions,
+	applyReconciledFacts,
+	type FactReconcileItem,
+	findFactCandidates,
+	type ReconciledFact,
+} from "./facts";
 import { factRecall, formatContext, recall, recallEnhanced } from "./recall";
 import { initBeam } from "./schema";
 import {
+	DEFAULT_FACT_LIMIT,
 	exportToDict,
 	forgetWorking,
 	get,
@@ -59,6 +68,7 @@ import type {
 } from "./types";
 
 export { clipRecallContent } from "./recall";
+export * from "./facts";
 export { initBeam } from "./schema";
 export type * from "./types";
 
@@ -68,6 +78,7 @@ const SLEEP_LINK_COMPACTION_MS = 250;
 const DEFAULT_CONFIG: BeamConfig = {
 	workingMemoryLimit: 1000,
 	workingMemoryTtlHours: 24,
+	factLimit: DEFAULT_FACT_LIMIT,
 	recencyHalflifeHours: 72,
 	vecWeight: 0.5,
 	ftsWeight: 0.3,
@@ -99,6 +110,7 @@ function normalizeConfig(options: BeamMemoryOptions): BeamConfig {
 	return {
 		workingMemoryLimit: configured.workingMemoryLimit ?? DEFAULT_CONFIG.workingMemoryLimit,
 		workingMemoryTtlHours: configured.workingMemoryTtlHours ?? DEFAULT_CONFIG.workingMemoryTtlHours,
+		factLimit: configured.factLimit ?? DEFAULT_CONFIG.factLimit,
 		recencyHalflifeHours: configured.recencyHalflifeHours ?? DEFAULT_CONFIG.recencyHalflifeHours,
 		vecWeight: configured.vecWeight ?? vectorWeight(),
 		ftsWeight: configured.ftsWeight ?? ftsWeight(),
@@ -236,6 +248,14 @@ export class BeamMemory implements BeamMemoryState {
 
 	invalidate(memoryId: string, replacementId: string | null = null): boolean {
 		return invalidate(this, memoryId, replacementId);
+	}
+
+	findFactCandidates(facts: readonly string[]): Promise<FactReconcileItem[]> {
+		return findFactCandidates(this, facts);
+	}
+
+	applyReconciledFacts(reconciled: readonly ReconciledFact[], options: ApplyFactsOptions = {}): AppliedFact[] {
+		return applyReconciledFacts(this, reconciled, options);
 	}
 
 	getWorkingStats(
