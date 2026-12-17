@@ -20,6 +20,7 @@ import {
 	resolveLocalReviewTarget,
 	type ReviewTargetUI,
 	reviewRepository,
+	withPrCheckoutRepository,
 } from "../review/target";
 import { acquireFileTextReviewSource, createPromptTextReviewSource } from "./direct-source";
 import { type AnnotationDraft, loadAnnotationDrafts } from "./draft-store";
@@ -223,7 +224,14 @@ export async function runCodeReviewCommand(
 	const { choice, cwd } = selection;
 	if (choice.kind === "pr") {
 		const target = await resolved.resolvePrReviewTarget(cwd, ctx, choice.ref);
-		return target ? finishCodeReview(ctx, target, focus, resolved.showCodeReviewOverlay) : undefined;
+		return target
+			? finishCodeReview(
+					ctx,
+					withPrCheckoutRepository(target, cwd, sessionCwd),
+					focus,
+					resolved.showCodeReviewOverlay,
+				)
+			: undefined;
 	}
 	const target = await resolved.resolveLocalReviewTarget(choice.kind, cwd, ctx.ui);
 	const repository = reviewRepository(cwd, sessionCwd);
