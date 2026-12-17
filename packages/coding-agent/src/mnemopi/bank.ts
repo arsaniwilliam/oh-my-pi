@@ -10,7 +10,9 @@
  * dies.
  */
 import type {
+	AppliedFact,
 	MemoryFacadeStats,
+	Metadata,
 	MnemopiOptions,
 	RecallResult,
 	RememberFacadeOptions,
@@ -49,6 +51,8 @@ class RemoteMnemopiBank extends remoteClass<MnemopiBankProtocol>()({
 	sleep: "call",
 	flushExtractions: "call",
 	close: "call",
+	extractFacts: "call",
+	saveFacts: "call",
 }) {}
 
 function isFrame(value: unknown): value is RpcFrame {
@@ -237,6 +241,16 @@ export class MnemopiBank {
 		if (!opened?.worker.alive) return;
 		const bank = await opened.bank.catch(() => undefined);
 		if (bank) await opened.worker.hold(() => bank.close());
+	}
+
+	/** Fact lines the bank's extraction model finds in `text`; nothing is stored. */
+	extractFacts(text: string): Promise<string[]> {
+		return this.#run(bank => bank.extractFacts(text));
+	}
+
+	/** Reconciles `facts` against the bank's stored facts and writes the result as fact rows. */
+	saveFacts(facts: readonly string[], metadata?: Metadata): Promise<AppliedFact[]> {
+		return this.#run(bank => bank.saveFacts(facts, metadata ?? null));
 	}
 
 	#open(): { worker: MnemopiStoreWorker; bank: Promise<RemoteMnemopiBank> } {

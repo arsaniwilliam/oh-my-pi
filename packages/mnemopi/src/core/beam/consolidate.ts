@@ -1076,6 +1076,7 @@ export function health(
 	};
 }
 
+/** Unconsolidated rows old enough to sleep. Fact rows stay addressable working rows, so they never qualify. */
 function eligibleWorkingRows(beam: BeamMemoryState, sessionId: string): Row[] {
 	const ttl = beam.config?.workingMemoryTtlHours ?? 24;
 	const cutoff = cutoffIso(Math.floor(ttl / 2), 60 * 60 * 1000);
@@ -1085,6 +1086,7 @@ function eligibleWorkingRows(beam: BeamMemoryState, sessionId: string): Row[] {
 				`SELECT id, COALESCE(embed_text, content) AS content, source, memory_type, scope, valid_until, veracity
 		 FROM working_memory
 		 WHERE COALESCE(session_id, 'default') = ? AND timestamp < ? AND consolidated_at IS NULL
+		   AND memory_type IS NOT 'fact'
 		 ORDER BY timestamp ASC LIMIT ?`,
 			)
 			.all(sessionId, cutoff, SLEEP_BATCH_SIZE),
@@ -1194,7 +1196,8 @@ export function sleepAllSessions(beam: BeamMemoryState, dryRun = false): SleepRe
 		beam.db
 			.query(
 				`SELECT session_id, COUNT(*) AS eligible FROM working_memory
-		 WHERE timestamp < ? AND consolidated_at IS NULL GROUP BY session_id ORDER BY MIN(timestamp) ASC`,
+		 WHERE timestamp < ? AND consolidated_at IS NULL AND memory_type IS NOT 'fact'
+		 GROUP BY session_id ORDER BY MIN(timestamp) ASC`,
 			)
 			.all(cutoff),
 	);

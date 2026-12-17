@@ -86,6 +86,8 @@ const serveMnemopiState: RpcServe<MnemopiSessionState, MnemopiSessionStateProtoc
 	rememberScoped: (state, memory, options, target) => state.rememberScoped(memory, options, target),
 	getScopedStats: state => state.getScopedStats(),
 	consolidate: (state, options) => state.consolidate(options),
+	extractFactsScoped: (state, text) => state.extractFactsScoped(text),
+	saveFactsScoped: (state, facts, metadata) => state.saveFactsScoped(facts, metadata),
 };
 
 let memoryErrorsRegistered = false;

@@ -11490,6 +11490,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					...(input.richText && { richText: input.richText }),
 					attribution: promptAttribution,
 					timestamp: submittedAt,
+					// Slash-command / prompt-template / mention expansion rewrote the text: keep what was typed for memory retention.
+					...(typedText !== expandedText ? { typedText } : {}),
 				};
 
 		if (this.activeVoiceCall) markDuringLiveCall(message);
@@ -12961,6 +12963,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				...(richText && { richText }),
 				attribution,
 				timestamp: timestamp ?? Date.now(),
+				...(rawText !== text ? { typedText: rawText } : {}),
 			};
 			if (this.activeVoiceCall) markDuringLiveCall(userMessage);
 			this.#queuedMessageRawText.set(userMessage, rawText);
@@ -13010,6 +13013,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		richText?: readonly RichTextPart[],
 	): AgentMessage[] {
 		this.#allowQueuedMessageDrainRetry();
+		const expandedText = content.find((part): part is TextContent => part.type === "text")?.text;
+		const typedText = expandedText !== undefined && expandedText !== rawText ? { typedText: rawText } : {};
 		const userMessage: AgentMessage = {
 			role: "user",
 			content,
@@ -13017,6 +13022,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			...(mode === "steer" && { steering: true }),
 			attribution,
 			timestamp,
+			...typedText,
 		};
 		if (this.activeVoiceCall) markDuringLiveCall(userMessage);
 		this.#queuedMessageRawText.set(userMessage, rawText);
