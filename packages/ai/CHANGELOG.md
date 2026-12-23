@@ -11,6 +11,7 @@
 ### Added
 
 - Providers can declare which conversations they compact server-side and request history compaction after a rejected request ([#22321](https://github.com/can1357/oh-my-pi/pull/22321) by [@jidibinlin](https://github.com/jidibinlin)).
+- Added `setAwsDefaultProfile` to select the AWS shared-config profile for Bedrock and Bedrock Mantle in-process, taking precedence over `AWS_PROFILE`
 
 ### Fixed
 

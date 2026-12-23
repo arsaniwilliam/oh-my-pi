@@ -12,6 +12,7 @@
 ### Added
 
 - `omp auth-broker` and `omp auth-gateway` accept `-e` and `--no-extensions`, as `omp usage` does ([#23405](https://github.com/can1357/oh-my-pi/pull/23405) by [@Xytronix](https://github.com/Xytronix)).
+- Added the `providers.bedrock.profile` setting to pick the AWS profile for Amazon Bedrock without exporting `AWS_PROFILE`, so agent `aws` CLI calls keep their own identity
 
 ### Changed
 
