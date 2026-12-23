@@ -55,6 +55,13 @@ export interface BeamCaches {
 export interface BeamConfig {
 	workingMemoryLimit: number;
 	workingMemoryTtlHours: number;
+	/**
+	 * Most active (unsuperseded, unexpired) `memory_type = 'fact'` working rows one session
+	 * keeps. Fact rows are exempt from the working-memory TTL and count cap; past this limit
+	 * the oldest never-recalled ones (then the least recently recalled) are soft-invalidated.
+	 * `undefined` uses {@link DEFAULT_FACT_LIMIT}; `0` or a non-finite value disables the cap.
+	 */
+	factLimit?: number;
 	recencyHalflifeHours: number;
 	vecWeight: number;
 	ftsWeight: number;

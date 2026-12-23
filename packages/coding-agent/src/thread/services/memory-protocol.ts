@@ -6,7 +6,7 @@
  *
  * Bank targets cross as `{ bank }`; main resolves the name to its live store.
  */
-import type { RecallResult } from "@oh-my-pi/pi-mnemopi";
+import type { AppliedFact, Metadata, RecallResult } from "@oh-my-pi/pi-mnemopi";
 import type {
 	BankProfileResponse,
 	CreateBankOptions,
@@ -126,4 +126,6 @@ export type MnemopiSessionStateProtocol = {
 	>;
 	getScopedStats: RpcMethod<[], MnemopiBankStats[]>;
 	consolidate: RpcMethod<[options?: MnemopiConsolidateOptions], void>;
+	extractFactsScoped: RpcMethod<[text: string], string[]>;
+	saveFactsScoped: RpcMethod<[facts: readonly string[], metadata?: Metadata], AppliedFact[]>;
 };

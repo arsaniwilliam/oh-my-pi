@@ -1,8 +1,14 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Api, ApiKey, Model } from "@oh-my-pi/pi-ai";
 
+/**
+ * What a completion is for, so a host can supply its own instructions for `input` instead
+ * of sending the rendered prompt. `memory-extraction`: `input` is the text to mine for facts.
+ * `memory-reconcile`: `input` lists each new fact (`Fact N: …`) with its numbered stored
+ * candidates (`[M] …`); the reply is one `N: NEW` / `N: SAME M` / `N: UPDATES M` line per fact.
+ */
 export type MnemopiLlmCompletionTask = {
-	kind: "memory-extraction";
+	kind: "memory-extraction" | "memory-reconcile";
 	input: string;
 };
 

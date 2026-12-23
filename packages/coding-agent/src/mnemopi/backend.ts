@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises";
 import { type ApiKeyResolver, completeSimple, retryTransientCompletion } from "@oh-my-pi/pi-ai";
 import { hostMatchesUrl } from "@oh-my-pi/pi-catalog/hosts";
 import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
+import type { Metadata } from "@oh-my-pi/pi-mnemopi";
 import type { MnemopiLlmCompleteOptions } from "@oh-my-pi/pi-mnemopi/core/runtime-options";
 import type * as MnemopiDiagnoseNs from "@oh-my-pi/pi-mnemopi/diagnose";
 import type { DiagnosticSummary } from "@oh-my-pi/pi-mnemopi/diagnose";
@@ -15,10 +16,16 @@ import type {
 	MemoryBackend,
 	MemoryBackendSaveInput,
 	MemoryBackendSearchItem,
+	MemoryBackendSearchResult,
 	MemoryBackendStartOptions,
 	MemoryBackendStatus,
+	MemoryFactExtractionResult,
+	MemoryFactSaveEntry,
+	MemoryFactSaveResult,
+	MemoryInvalidateResult,
 	MemoryPromptPreparation,
 } from "../memory-backend/types";
+import { stripPastedText } from "../hindsight/content";
 import memoryConsolidationPrompt from "../prompts/system/memory-consolidation-system.md" with { type: "text" };
 import memoryExtractionPrompt from "../prompts/system/memory-extraction-system.md" with { type: "text" };
 import type { AgentSession } from "../session/agent-session";
@@ -283,8 +290,7 @@ export const mnemopiBackend: MemoryBackend = {
 
 	async search({ session }, query, options) {
 		const state = getMnemopiSessionState(session);
-		const primary = state?.aliasOf ?? state;
-		if (!primary) {
+		if (!state) {
 			return {
 				backend: "mnemopi",
 				query,
@@ -293,22 +299,42 @@ export const mnemopiBackend: MemoryBackend = {
 				message: "Mnemopi backend is not initialised for this session.",
 			};
 		}
-		if (options?.signal?.aborted) {
-			return { backend: "mnemopi", query, count: 0, items: [], message: "Search aborted." };
-		}
+		const primary = state.aliasOf ?? state;
+		const aborted: MemoryBackendSearchResult = {
+			backend: "mnemopi",
+			query,
+			count: 0,
+			items: [],
+			message: "Search aborted.",
+		};
+		if (options?.signal?.aborted) return aborted;
 		const limit = clampLimit(options?.limit);
-		const results = (await primary.recallResultsScoped(query)).slice(0, limit);
-		if (options?.signal?.aborted) {
-			return { backend: "mnemopi", query, count: 0, items: [], message: "Search aborted." };
+		const recalled = await primary.recallResultsScoped(query);
+		if (options?.signal?.aborted) return aborted;
+		const excluded = options?.excludeIds?.length ? new Set(options.excludeIds) : undefined;
+		let results = excluded ? recalled.filter(result => !result.id || !excluded.has(result.id)) : recalled;
+		let relevance: MemoryBackendSearchResult["relevance"];
+		if (options?.relevant) {
+			// The judge is the calling session's own (its judge role and usage journal), over the shared banks.
+			try {
+				({ items: results, relevance } = await state.filterSearchRelevance(query, results, options.signal));
+			} catch (error) {
+				if (options.signal?.aborted) return aborted;
+				throw error;
+			}
 		}
-		const items: MemoryBackendSearchItem[] = results.map(result => ({
+		const items: MemoryBackendSearchItem[] = results.slice(0, limit).map(result => ({
 			id: result.id,
 			content: result.content,
 			source: result.source ?? undefined,
 			timestamp: result.timestamp ?? undefined,
 			score: result.score,
 		}));
-		return { backend: "mnemopi", query, count: items.length, items };
+		const found: MemoryBackendSearchResult = { backend: "mnemopi", query, count: items.length, items };
+		if (relevance) found.relevance = relevance;
+		if (relevance === "unavailable") found.message = "No relevance judge is available; results are unfiltered.";
+		if (relevance === "failed") found.message = "The relevance check failed or timed out; no results returned.";
+		return found;
 	},
 
 	async save({ cwd, session }, input: MemoryBackendSaveInput) {
@@ -345,6 +371,64 @@ export const mnemopiBackend: MemoryBackend = {
 			return { backend: "mnemopi", stored: 0, ids: [], message: `Mnemopi did not store the memory: ${reason}` };
 		}
 		return { backend: "mnemopi", stored: 1, ids: [id] };
+	},
+
+	async extractFacts({ session }, text, options): Promise<MemoryFactExtractionResult> {
+		const state = getMnemopiSessionState(session);
+		if (!state)
+			return { backend: "mnemopi", facts: [], message: "Mnemopi backend is not initialised for this session." };
+		const typed = stripPastedText(text);
+		if (!typed.trim() || options?.signal?.aborted) return { backend: "mnemopi", facts: [] };
+		const facts = await state.extractFactsScoped(typed);
+		if (options?.signal?.aborted) return { backend: "mnemopi", facts: [], message: "Extraction aborted." };
+		return { backend: "mnemopi", facts };
+	},
+
+	async saveFacts({ cwd, session }, facts, options): Promise<MemoryFactSaveResult> {
+		const state = getMnemopiSessionState(session);
+		if (!state)
+			return { backend: "mnemopi", applied: [], message: "Mnemopi backend is not initialised for this session." };
+		const toStore = facts.map(fact => fact.trim()).filter(fact => fact.length > 0);
+		if (toStore.length === 0 || options?.signal?.aborted) return { backend: "mnemopi", applied: [] };
+		const metadata = {
+			...options?.metadata,
+			session_id: state.sessionId,
+			cwd,
+			operation: "memory.saveFacts",
+		} as Metadata;
+		try {
+			const applied = await state.saveFactsScoped(toStore, metadata);
+			return {
+				backend: "mnemopi",
+				applied: applied.map(({ fact, verdict, id }): MemoryFactSaveEntry => {
+					const entry: MemoryFactSaveEntry = { fact, verdict: verdict.kind, id };
+					if (verdict.kind === "updates") entry.replacedId = verdict.id;
+					return entry;
+				}),
+			};
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			return { backend: "mnemopi", applied: [], message: `Mnemopi did not store the facts: ${reason}` };
+		}
+	},
+
+	async invalidate({ session }, id, options): Promise<MemoryInvalidateResult> {
+		const state = getMnemopiSessionState(session);
+		const primary = state?.aliasOf ?? state;
+		if (!primary) {
+			return {
+				backend: "mnemopi",
+				invalidated: false,
+				message: "Mnemopi backend is not initialised for this session.",
+			};
+		}
+		const result = await primary.editScopedMemory("invalidate", id, { replacementId: options?.replacementId });
+		if (result.status === "invalidated") return { backend: "mnemopi", invalidated: true };
+		const message =
+			result.status === "not_editable"
+				? `Memory ${id} is a read-only fact projection; it cannot be invalidated.`
+				: `Memory ${id} was not found.`;
+		return { backend: "mnemopi", invalidated: false, message };
 	},
 
 	async preCompactionContext(messages, _settings, session, signal): Promise<string | undefined> {

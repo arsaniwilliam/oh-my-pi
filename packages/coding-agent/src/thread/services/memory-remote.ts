@@ -99,5 +99,7 @@ export class RemoteMnemopiSessionState
 		rememberScoped: "call",
 		getScopedStats: "call",
 		consolidate: "call",
+		extractFactsScoped: "call",
+		saveFactsScoped: "call",
 	})
 	implements MnemopiSessionStateApi {}

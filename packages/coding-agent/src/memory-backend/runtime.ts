@@ -5,6 +5,9 @@ import type {
 	MemoryBackendOperationContext,
 	MemoryBackendSaveInput,
 	MemoryBackendSearchOptions,
+	MemoryFactExtractionOptions,
+	MemoryFactSaveOptions,
+	MemoryInvalidateOptions,
 	MemoryRuntimeContext,
 } from "./types";
 export function createMemoryRuntimeContext(context: MemoryBackendOperationContext): MemoryRuntimeContext {
@@ -46,6 +49,27 @@ export function createMemoryRuntimeContext(context: MemoryBackendOperationContex
 				? await backend.save(context, normalized)
 				: unavailableSave(backend.id, `Memory save is not available for the ${backend.id} backend.`);
 		},
+		async extractFacts(text: string, options?: MemoryFactExtractionOptions) {
+			if (!settings) return unavailableExtract("off", "No active agent session.");
+			const backend = await resolveMemoryBackend(settings);
+			return backend.extractFacts
+				? await backend.extractFacts(context, text, options)
+				: unavailableExtract(backend.id, `Fact extraction is not available for the ${backend.id} backend.`);
+		},
+		async saveFacts(facts: readonly string[], options?: MemoryFactSaveOptions) {
+			if (!settings) return unavailableSaveFacts("off", "No active agent session.");
+			const backend = await resolveMemoryBackend(settings);
+			return backend.saveFacts
+				? await backend.saveFacts(context, facts, options)
+				: unavailableSaveFacts(backend.id, `Fact storage is not available for the ${backend.id} backend.`);
+		},
+		async invalidate(id: string, options?: MemoryInvalidateOptions) {
+			if (!settings) return unavailableInvalidate("off", "No active agent session.");
+			const backend = await resolveMemoryBackend(settings);
+			return backend.invalidate
+				? await backend.invalidate(context, id, options)
+				: unavailableInvalidate(backend.id, `Memory invalidation is not available for the ${backend.id} backend.`);
+		},
 	};
 }
 
@@ -63,4 +87,16 @@ function unavailableSearch(backend: MemoryBackendId, query: string, message: str
 
 function unavailableSave(backend: MemoryBackendId, message: string) {
 	return { backend, stored: 0, message };
+}
+
+function unavailableExtract(backend: MemoryBackendId, message: string) {
+	return { backend, facts: [], message };
+}
+
+function unavailableSaveFacts(backend: MemoryBackendId, message: string) {
+	return { backend, applied: [], message };
+}
+
+function unavailableInvalidate(backend: MemoryBackendId, message: string) {
+	return { backend, invalidated: false, message };
 }

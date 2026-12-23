@@ -72,7 +72,9 @@ export function countUserTurns(entries: readonly SessionEntry[], start = 0): num
 	return count;
 }
 
-function extractUserText(msg: { content: unknown }): string {
+function extractUserText(msg: { content: unknown; typedText?: string }): string {
+	// Slash-command / prompt-template expansion rewrites the message body; what the user typed is the memory-worthy text.
+	if (typeof msg.typedText === "string") return msg.typedText;
 	const content = msg.content;
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
