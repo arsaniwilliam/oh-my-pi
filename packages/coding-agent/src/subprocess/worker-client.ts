@@ -161,8 +161,20 @@ export function resolveCliEntryCmd(): string[] {
  * executable launcher is found, and leave workers on
  * {@link resolveExecutablePath} so they stay pinned to the parent build
  * (issues #16262, #19259).
+ *
+ * When `OMP_RESTART_LAUNCHER` is set to an absolute path of an executable
+ * file, returns `[that path]` so wrapper scripts (e.g. a dev-slot launcher
+ * that injects env and selects the current verified tree) own restarts and
+ * OSC 7577 resume commands without affecting worker subprocesses.
  */
 export function resolveRestartCmd(): string[] {
+	const override = process.env.OMP_RESTART_LAUNCHER?.trim();
+	if (override) {
+		const launcher = stripWindowsExtendedLengthPathPrefix(override);
+		if (isFullyQualifiedPath(launcher) && isExecutable(launcher)) {
+			return [launcher];
+		}
+	}
 	if (!isCompiledBinary()) return resolveCliEntryCmd();
 	const argv0 = stripWindowsExtendedLengthPathPrefix(restartLauncherArgv0());
 	const isPath = argv0.includes("/") || argv0.includes("\\") || argv0.includes(":");

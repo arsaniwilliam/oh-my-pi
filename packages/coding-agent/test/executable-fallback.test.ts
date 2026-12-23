@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as utils from "@oh-my-pi/pi-utils";
-import { afterEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import {
 	resolveCliEntryCmd,
 	resolveExecutablePath,
@@ -12,9 +12,20 @@ import {
 describe("executable fallback on unlinked binary", () => {
 	const originalExecPathDesc = Object.getOwnPropertyDescriptor(process, "execPath");
 	const originalArgv0Desc = Object.getOwnPropertyDescriptor(process, "argv0");
+	let originalRestartLauncher: string | undefined;
+
+	beforeEach(() => {
+		originalRestartLauncher = process.env.OMP_RESTART_LAUNCHER;
+		delete process.env.OMP_RESTART_LAUNCHER;
+	});
 
 	afterEach(() => {
 		vi.restoreAllMocks();
+		if (originalRestartLauncher === undefined) {
+			delete process.env.OMP_RESTART_LAUNCHER;
+		} else {
+			process.env.OMP_RESTART_LAUNCHER = originalRestartLauncher;
+		}
 		if (originalExecPathDesc) {
 			Object.defineProperty(process, "execPath", originalExecPathDesc);
 		}
@@ -136,5 +147,46 @@ process.stdout.write(Bun.spawnSync([exe, "-e", "console.log('running build')"]).
 	it.skipIf(process.platform !== "win32")("restarts a bare-named Windows launch as itself", () => {
 		stubLaunch("omp", [running, launcher], { omp: launcher });
 		expect(resolveRestartCmd()).toEqual([running]);
+	});
+
+	describe("OMP_RESTART_LAUNCHER override", () => {
+		it("uses an absolute executable path for restarts without affecting CLI entry or workers", () => {
+			using dir = utils.TempDir.createSync("omp-restart-launcher-");
+			const wrapper = path.join(dir.path(), "omp-dev");
+			fs.writeFileSync(wrapper, "#!/bin/sh\n", { mode: 0o755 });
+			vi.spyOn(utils, "isCompiledBinary").mockReturnValue(false);
+			process.env.OMP_RESTART_LAUNCHER = wrapper;
+
+			expect(resolveRestartCmd()).toEqual([wrapper]);
+			expect(resolveCliEntryCmd()).not.toEqual([wrapper]);
+			expect(resolveWorkerSpawnCmd("__omp_worker_test").cmd[0]).not.toBe(wrapper);
+		});
+
+		it("ignores a relative path and falls back to the normal restart command", () => {
+			vi.spyOn(utils, "isCompiledBinary").mockReturnValue(false);
+			process.env.OMP_RESTART_LAUNCHER = "./bin/omp-dev";
+
+			expect(resolveRestartCmd()).toEqual(resolveCliEntryCmd());
+		});
+
+		it.skipIf(process.platform === "win32")(
+			"ignores a non-executable path and falls back to the normal restart command",
+			() => {
+				using dir = utils.TempDir.createSync("omp-restart-launcher-nonexec-");
+				const nonExec = path.join(dir.path(), "omp-dev");
+				fs.writeFileSync(nonExec, "#!/bin/sh\n", { mode: 0o644 });
+				vi.spyOn(utils, "isCompiledBinary").mockReturnValue(false);
+				process.env.OMP_RESTART_LAUNCHER = nonExec;
+
+				expect(resolveRestartCmd()).toEqual(resolveCliEntryCmd());
+			},
+		);
+
+		it("keeps default restart resolution when unset", () => {
+			vi.spyOn(utils, "isCompiledBinary").mockReturnValue(false);
+			delete process.env.OMP_RESTART_LAUNCHER;
+
+			expect(resolveRestartCmd()).toEqual(resolveCliEntryCmd());
+		});
 	});
 });
