@@ -318,7 +318,108 @@ export function prepareRetentionTranscript(
 export function prepareEmbeddableRetentionTranscript(messages: HindsightMessage[]): RetentionTranscript {
 	return formatEmbeddableRetentionMessages(messages);
 }
-/** Format only user-authored messages for memory fact/entity extraction. */
+
+/** Fenced code blocks with more inner lines than this are pasted material, not typed prose. */
+const PASTED_FENCE_MAX_LINES = 10;
+/** Consecutive log/stack-trace-looking lines at or above this count are pasted output. */
+const PASTED_LOG_RUN_MIN_LINES = 5;
+
+const FENCE_OPEN_RE = /^\s*(`{3,}|~{3,})/;
+const LOG_LINE_PATTERNS: readonly RegExp[] = [
+	/^\s*\[?\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/, // 2026-11-19 10:15:03 ...
+	/^\s*\[?\d{2}:\d{2}:\d{2}[\].,\s]/, // 10:15:03.123 ...
+	/^\s*\[?(?:TRACE|DEBUG|INFO|NOTICE|WARN(?:ING)?|ERROR|FATAL|CRITICAL)\]?[:\s]/, // log levels
+	/^\s*at\s+\S.*(?:\(.*:\d+(?::\d+)?\)|:\d+:\d+)\s*$/, // JS/Java stack frame
+	/^\s*File ".*", line \d+/, // Python stack frame
+	/^\s*Traceback \(most recent call last\):/,
+	/^\s*(?:\.{0,2}\/|[A-Za-z]:\\)?[\w@.\-/\\]+\.\w+:\d+(?::\d+)?(?:[:\s]|$)/, // path:line[:col]
+	/^\s*[{[].*"[^"]+"\s*:.*[}\]],?\s*$/, // one-line JSON
+	/^\s*(?:\S+@\S+:\S*[$#]|[$❯]|>>>)\s+\S/, // shell prompt
+	/^\s*\|.*\|\s*$/, // markdown table row
+];
+const DIFF_HUNK_RE = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/;
+const DIFF_HEADER_RE = /^(?:diff --git |index [0-9a-f]+\.\.[0-9a-f]+|--- |\+\+\+ )/;
+const DIFF_BODY_RE = /^[ +\-\\@]/;
+
+/**
+ * Remove pasted material from user text before memory extraction: fenced code
+ * blocks longer than 10 lines, and runs of 5+ lines that look like logs, stack
+ * traces or diffs (timestamps, `at fn (file:line)`, `path:line`, JSON lines,
+ * shell prompts, diff hunks, table rows). Blank lines inside a run do not break
+ * it. Surrounding prose is kept.
+ */
+export function stripPastedText(text: string): string {
+	const lines = text.split(/\r?\n/);
+	const unfenced: string[] = [];
+
+	// Long fenced blocks go; an unclosed fence runs to the end of the text.
+	for (let i = 0; i < lines.length; i++) {
+		const open = FENCE_OPEN_RE.exec(lines[i]);
+		if (!open) {
+			unfenced.push(lines[i]);
+			continue;
+		}
+		const marker = open[1];
+		let close = i + 1;
+		while (close < lines.length) {
+			const candidate = lines[close].trim();
+			if (candidate.startsWith(marker) && !/[^`~]/.test(candidate)) break;
+			close++;
+		}
+		if (close - i - 1 > PASTED_FENCE_MAX_LINES) {
+			i = close;
+			continue;
+		}
+		const end = Math.min(close, lines.length - 1);
+		for (let j = i; j <= end; j++) unfenced.push(lines[j]);
+		i = end;
+	}
+
+	const dropped = Array.from({ length: unfenced.length }, () => false);
+
+	// Unified-diff hunks go, with their `diff --git` / `---` / `+++` header lines.
+	for (let i = 0; i < unfenced.length; i++) {
+		if (!DIFF_HUNK_RE.test(unfenced[i])) continue;
+		let first = i;
+		while (first > 0 && DIFF_HEADER_RE.test(unfenced[first - 1])) first--;
+		let last = i;
+		while (last + 1 < unfenced.length && DIFF_BODY_RE.test(unfenced[last + 1])) last++;
+		dropped.fill(true, first, last + 1);
+		i = last;
+	}
+
+	// Runs of log-looking lines go; blank lines bridge a run without counting.
+	let runStart = -1;
+	let runEnd = -1;
+	let runLines = 0;
+	for (let i = 0; i <= unfenced.length; i++) {
+		const line = unfenced[i];
+		if (line !== undefined && LOG_LINE_PATTERNS.some(pattern => pattern.test(line))) {
+			if (runStart === -1) runStart = i;
+			runEnd = i;
+			runLines++;
+			continue;
+		}
+		if (line !== undefined && line.trim() === "" && runStart !== -1) continue;
+		if (runLines >= PASTED_LOG_RUN_MIN_LINES) dropped.fill(true, runStart, runEnd + 1);
+		runStart = -1;
+		runLines = 0;
+	}
+
+	return unfenced
+		.filter((_, i) => !dropped[i])
+		.join("\n")
+		.replace(/\n{3,}/g, "\n\n");
+}
+
+/**
+ * Format only user-authored messages for memory fact/entity extraction.
+ * Pasted blocks and logs are stripped first so they never reach the extractor.
+ */
 export function prepareUserRetentionTranscript(messages: HindsightMessage[]): RetentionTranscript {
-	return formatRetentionMessages(messages.filter(message => message.role === "user"));
+	return formatRetentionMessages(
+		messages
+			.filter(message => message.role === "user")
+			.map(message => ({ ...message, content: stripPastedText(message.content) })),
+	);
 }
